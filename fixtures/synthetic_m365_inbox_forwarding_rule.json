@@ -1,0 +1,16 @@
+{
+  "Id": "a0000000-0000-4000-8000-000000000003",
+  "CreationTime": "2025-01-15T14:35:00Z",
+  "Workload": "Exchange",
+  "Operation": "New-InboxRule",
+  "ResultStatus": "Success",
+  "UserId": "alex.chen@starkindustries.com",
+  "MailboxOwnerUPN": "alex.chen@starkindustries.com",
+  "ObjectId": "InboxRule:d0000000-0000-4000-8000-000000000001",
+  "Parameters": [
+    {
+      "Name": "ForwardTo",
+      "Value": "archive@example.net"
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "id": "a0000000-0000-4000-8000-000000000001",
+  "createdDateTime": "2025-01-15T14:30:00Z",
+  "userId": "b0000000-0000-4000-8000-000000000001",
+  "userPrincipalName": "alex.chen@starkindustries.com",
+  "ipAddress": "192.0.2.42",
+  "deviceDetail": {
+    "deviceId": "c0000000-0000-4000-8000-000000000001"
+  },
+  "status": {
+    "errorCode": 0
+  }
+}
