@@ -79,6 +79,75 @@ def test_activities_for_different_accounts_do_not_combine(scenario, rules):
     assert build_incidents(scores) == []
 
 
+def test_interleaved_accounts_keep_incident_evidence_separate(scenario, rules):
+    morgan = "b0000000-0000-4000-8000-000000000003"
+    casey = "b0000000-0000-4000-8000-000000000004"
+    alex_reset = scenario["reset"]
+    alex_sign_in = scenario["sign_in"]
+    alex_forwarding = scenario["forwarding"]
+    morgan_reset = dict(
+        alex_reset, event_id="morgan-reset", timestamp="2025-01-15T14:26:00Z", target_id=morgan
+    )
+    morgan_sign_in = dict(
+        alex_sign_in, event_id="morgan-sign-in", timestamp="2025-01-15T14:32:00Z", actor_id=morgan
+    )
+    # Exchange can issue the same ID that Entra used for Alex's reset.
+    morgan_forwarding = dict(
+        alex_forwarding,
+        event_id=alex_reset["event_id"],
+        timestamp="2025-01-15T14:36:00Z",
+        actor_id=ALEX,
+        target_id=morgan,
+    )
+    casey_reset = dict(
+        alex_reset, event_id="casey-reset", timestamp="2025-01-15T14:27:00Z", target_id=casey
+    )
+    casey_forwarding = dict(
+        alex_forwarding,
+        event_id="casey-forwarding",
+        timestamp="2025-01-15T14:34:00Z",
+        actor_id=casey,
+        target_id=casey,
+        forward_to="archive@starkindustries.com",
+    )
+    batch = [
+        morgan_forwarding,
+        casey_reset,
+        alex_sign_in,
+        alex_forwarding,
+        morgan_reset,
+        casey_forwarding,
+        dict(alex_forwarding),
+        morgan_sign_in,
+        alex_reset,
+    ]
+    scores = score_batch(batch, rules)
+    incidents = build_incidents(scores)
+
+    assert {identity: report["risk_score"] for identity, report in scores.items()} == {
+        ALEX: 45,
+        morgan: 45,
+        casey: 10,
+    }
+    assert len(incidents) == 2
+    alex_incident, morgan_incident = incidents
+    for incident, identity, timeline in (
+        (alex_incident, ALEX, [alex_reset, alex_sign_in, alex_forwarding]),
+        (morgan_incident, morgan, [morgan_reset, morgan_sign_in, morgan_forwarding]),
+    ):
+        reset, _, forwarding = timeline
+        assert incident["affected_identity"] == identity
+        assert incident["risk_score"] == 45
+        assert incident["timeline"] == timeline
+        assert [
+            (item["source"], item["event_id"], item["risk_points"])
+            for item in incident["contributions"]
+        ] == [
+            (reset["source"], reset["event_id"], 10),
+            (forwarding["source"], forwarding["event_id"], 35),
+        ]
+
+
 @pytest.mark.parametrize(
     ("forwarded_at", "expected_score", "incident_count"),
     [
@@ -178,3 +247,25 @@ def test_incident_cli_emits_one_report_from_another_directory(tmp_path):
     incident, = json.loads(result.stdout)
     assert incident["affected_identity"] == ALEX
     assert incident["risk_score"] == 45
+
+
+def test_incident_cli_can_render_an_analyst_summary(tmp_path):
+    result = subprocess.run(
+        [sys.executable, str(ROOT / "main.py"), "--incidents", "--format", "text"],
+        cwd=tmp_path,
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+    lines = result.stdout.splitlines()
+    assert lines[0] == "alex.chen@starkindustries.com | 45/45 points"
+    assert f"Affected account ID: {ALEX}" in lines
+    for expected in (
+        "10  Password reset by helpdesk.admin@starkindustries.com",
+        "0  Sign in",
+        "35  Mailbox forwarding rule created to archive@example.net",
+        "entra_id/a0000000-0000-4000-8000-000000000002 [ENTRA-001]",
+        "m365_exchange/a0000000-0000-4000-8000-000000000003 [EXCHANGE-001]",
+    ):
+        assert any(expected in line for line in lines)
