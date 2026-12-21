@@ -1,14 +1,14 @@
 import argparse
 import json
-from datetime import datetime
 from pathlib import Path
 
+from incidents import build_incidents
 from normalization import (
     normalize_entra_admin_password_reset,
     normalize_entra_signin,
     normalize_m365_forwarding_rule,
 )
-from risk_scoring import load_rules, score_identities
+from risk_scoring import group_events_by_identity, load_rules, score_identities
 
 
 FIXTURES = Path(__file__).resolve().parent / "fixtures"
@@ -21,7 +21,9 @@ def read_fixture(filename):
 
 def main():
     parser = argparse.ArgumentParser(description="Run the synthetic detection demo.")
-    parser.add_argument("--score", action="store_true", help="Apply the YAML risk rules.")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--score", action="store_true", help="Apply the YAML risk rules.")
+    mode.add_argument("--incidents", action="store_true", help="Show threshold incidents.")
     args = parser.parse_args()
 
     directory = read_fixture("synthetic_identity_directory.json")
@@ -34,16 +36,11 @@ def main():
             read_fixture("synthetic_m365_inbox_forwarding_rule.json"), directory
         ),
     ]
-    events.sort(key=lambda event: datetime.fromisoformat(event["timestamp"]))
-
-    events_by_identity = {}
-    for event in events:
-        affected_identity = event.get("target_id", event["actor_id"])
-        events_by_identity.setdefault(affected_identity, []).append(event)
-
+    events_by_identity = group_events_by_identity(events)
     output = events_by_identity
-    if args.score:
-        output = score_identities(events_by_identity, load_rules(RULES))
+    if args.score or args.incidents:
+        scores = score_identities(events_by_identity, load_rules(RULES))
+        output = build_incidents(scores) if args.incidents else scores
 
     print(json.dumps(output, indent=2))
 
