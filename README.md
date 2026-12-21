@@ -2,6 +2,8 @@
 
 A Python prototype that connects synthetic Microsoft Entra ID and Microsoft 365 audit events to the account they affect. It applies YAML detection rules, adds up risk points within a rolling time window, and produces an incident that shows which records contributed to the score.
 
+**Demo result:** Three synthetic audit events become one 45-point incident. The analyst summary shows which account was affected, who performed each action, and which records contributed to the score.
+
 A help desk password reset can be routine, and a mailbox forwarding change can be legitimate. When both happen to the same account within a short period, it helps to review them together. I built this demo to see how separate audit records could become one incident an analyst can trace back to the original events. The demo uses fictional Stark Industries data and requires no Microsoft tenant or credentials.
 
 To try it locally, see [Run the demo](#run-the-demo).
