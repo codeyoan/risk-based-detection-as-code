@@ -88,6 +88,27 @@ def event_time(event):
     return timestamp
 
 
+def event_key(event):
+    """Identify an event within the telemetry source that issued its ID."""
+    return event["source"], event["event_id"]
+
+
+def group_events_by_identity(events):
+    """Drop identical deliveries and group unique events by affected account."""
+    unique = {}
+    for event in events:
+        key = event_key(event)
+        previous = unique.setdefault(key, event)
+        if previous != event:
+            raise ValueError(f"Conflicting records for event {key[0]}/{key[1]}")
+
+    events_by_identity = {}
+    for event in sorted(unique.values(), key=lambda item: (event_time(item), event_key(item))):
+        affected_identity = event.get("target_id", event["actor_id"])
+        events_by_identity.setdefault(affected_identity, []).append(event)
+    return events_by_identity
+
+
 def score_identities(events_by_identity, config):
     """Score each identity as of its latest event and retain its first crossing."""
     internal_domains = {domain.strip().casefold() for domain in config["internal_domains"]}
@@ -99,7 +120,7 @@ def score_identities(events_by_identity, config):
     for identity, events in events_by_identity.items():
         ordered_events = sorted(
             ((event_time(event), event) for event in events),
-            key=lambda item: (item[0], item[1]["event_id"]),
+            key=lambda item: (item[0], event_key(item[1])),
         )
         active = deque()
         score = 0
@@ -122,6 +143,7 @@ def score_identities(events_by_identity, config):
                     contribution = {
                         "rule_id": rule["id"],
                         "title": rule["title"],
+                            "source": event["source"],
                         "event_id": event["event_id"],
                         "risk_points": rule["risk_points"],
                     }
@@ -132,6 +154,7 @@ def score_identities(events_by_identity, config):
                 first_threshold_crossing = {
                     "timestamp": as_of,
                     "risk_score": score,
+                    "trigger_event": {"source": event["source"], "event_id": event["event_id"]},
                     "contributions": [contribution for _, contribution in active],
                 }
 
