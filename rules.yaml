@@ -1,0 +1,21 @@
+risk_threshold: 45
+internal_domains:
+  - starkindustries.com
+
+rules:
+  - id: ENTRA-001
+    title: Successful admin password reset
+    risk_points: 10
+    match:
+      source: entra_id
+      event_type: password_reset
+      outcome: success
+
+  - id: EXCHANGE-001
+    title: Successful inbox rule with external forwarding
+    risk_points: 35
+    match:
+      source: m365_exchange
+      event_type: mailbox_forwarding_rule_created
+      outcome: success
+      external_recipient: true
