@@ -1,5 +1,8 @@
 """Load detection rules and explain risk scores for a batch of events."""
 
+from collections import deque
+from datetime import datetime, timedelta
+
 
 def load_rules(path):
     import yaml
@@ -11,6 +14,10 @@ def load_rules(path):
     threshold = config.get("risk_threshold")
     if type(threshold) is not int or threshold <= 0:
         raise ValueError("risk_threshold must be a positive integer")
+
+    window_minutes = config.get("window_minutes")
+    if type(window_minutes) is not int or window_minutes <= 0:
+        raise ValueError("window_minutes must be a positive integer")
 
     domains = config.get("internal_domains")
     if not isinstance(domains, list) or not domains or not all(
@@ -70,37 +77,73 @@ def is_external_recipient(destination, internal_domains):
     return domain.casefold() not in internal_domains
 
 
+def event_time(event):
+    """Parse event time and require an explicit time zone for comparisons."""
+    try:
+        timestamp = datetime.fromisoformat(event["timestamp"])
+    except (KeyError, TypeError, ValueError) as error:
+        raise ValueError(f"Invalid timestamp for event {event.get('event_id')}") from error
+    if timestamp.utcoffset() is None:
+        raise ValueError(f"Timestamp needs a time zone for event {event.get('event_id')}")
+    return timestamp
+
+
 def score_identities(events_by_identity, config):
-    """Sum matching rule weights for each identity and retain the evidence."""
+    """Score each identity as of its latest event and retain its first crossing."""
     internal_domains = {domain.strip().casefold() for domain in config["internal_domains"]}
     threshold = config["risk_threshold"]
+    window_minutes = config["window_minutes"]
+    window = timedelta(minutes=window_minutes)
     scores = {}
 
     for identity, events in events_by_identity.items():
-        contributions = []
-        for event in events:
+        ordered_events = sorted(
+            ((event_time(event), event) for event in events),
+            key=lambda item: (item[0], item[1]["event_id"]),
+        )
+        active = deque()
+        score = 0
+        first_threshold_crossing = None
+        as_of = None
+
+        for timestamp, event in ordered_events:
+            as_of = event["timestamp"]
+            cutoff = timestamp - window
+            while active and active[0][0] < cutoff:
+                _, expired = active.popleft()
+                score -= expired["risk_points"]
+
             facts = dict(event)
             facts["external_recipient"] = is_external_recipient(
                 event.get("forward_to"), internal_domains
             )
             for rule in config["rules"]:
                 if all(facts.get(field) == value for field, value in rule["match"].items()):
-                    contributions.append(
-                        {
-                            "rule_id": rule["id"],
-                            "title": rule["title"],
-                            "event_id": event["event_id"],
-                            "risk_points": rule["risk_points"],
-                        }
-                    )
+                    contribution = {
+                        "rule_id": rule["id"],
+                        "title": rule["title"],
+                        "event_id": event["event_id"],
+                        "risk_points": rule["risk_points"],
+                    }
+                    active.append((timestamp, contribution))
+                    score += contribution["risk_points"]
 
-        score = sum(contribution["risk_points"] for contribution in contributions)
+            if first_threshold_crossing is None and score >= threshold:
+                first_threshold_crossing = {
+                    "timestamp": as_of,
+                    "risk_score": score,
+                    "contributions": [contribution for _, contribution in active],
+                }
+
         scores[identity] = {
             "risk_score": score,
             "risk_threshold": threshold,
+            "window_minutes": window_minutes,
+            "as_of": as_of,
             "threshold_met": score >= threshold,
-            "contributions": contributions,
-            "timeline": events,
+            "contributions": [contribution for _, contribution in active],
+            "first_threshold_crossing": first_threshold_crossing,
+            "timeline": [event for _, event in ordered_events],
         }
 
     return scores
